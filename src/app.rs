@@ -6,7 +6,8 @@ use ratatui::DefaultTerminal;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
-    DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyEvent, MouseEvent,
+    DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyEvent, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
@@ -15,7 +16,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::context::Context;
-use crate::input::{InputEvent, KeyChord, KeyHint, MouseNormalizer};
+use crate::input::{HitMap, InputEvent, KeyChord, KeyHint, MouseNormalizer};
 use crate::navigator::{Navigator, Router};
 
 /// Controls the application loop after a global key action runs.
@@ -26,7 +27,7 @@ pub enum AppFlow {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum KeyOutcome {
+enum EventOutcome {
     Ignored,
     Handled,
     Exit,
@@ -40,6 +41,7 @@ pub struct App<C: Context, R: Router<C>> {
     mouse_capture: bool,
     mouse: MouseNormalizer,
     body_area: Rect,
+    footer_hits: HitMap<KeyChord>,
 }
 
 struct GlobalBinding<C: Context> {
@@ -48,7 +50,7 @@ struct GlobalBinding<C: Context> {
     action: Box<dyn FnMut(&mut C) -> AppFlow>,
 }
 
-type HintRenderer<C> = dyn FnMut(&C, &[KeyHint], Rect, &mut Buffer);
+type HintRenderer<C> = dyn FnMut(&C, &[KeyHint], Rect, &mut Buffer, &mut HitMap<KeyChord>);
 
 impl<C: Context, R: Router<C>> App<C, R> {
     pub fn new(context: C, router: R, root: C::Route) -> Self {
@@ -62,6 +64,7 @@ impl<C: Context, R: Router<C>> App<C, R> {
             mouse_capture: false,
             mouse: MouseNormalizer::new(),
             body_area: Rect::ZERO,
+            footer_hits: HitMap::new(),
         }
     }
 
@@ -100,11 +103,12 @@ impl<C: Context, R: Router<C>> App<C, R> {
     /// Replaces the default one-line footer hint renderer.
     ///
     /// The renderer receives the application context, the merged page and
-    /// global hints, and the footer area. Use [`hint_line`] to keep the default
-    /// layout and restyle its spans, or draw a completely different widget.
+    /// global hints, the footer area, the buffer, and a [`HitMap`] to register
+    /// clickable hint regions. Use [`hint_line`] to keep the default layout and
+    /// restyle its spans, or draw a completely different widget.
     pub fn set_hint_renderer<F>(&mut self, renderer: F)
     where
-        F: FnMut(&C, &[KeyHint], Rect, &mut Buffer) + 'static,
+        F: FnMut(&C, &[KeyHint], Rect, &mut Buffer, &mut HitMap<KeyChord>) + 'static,
     {
         self.hint_renderer = Some(Box::new(renderer));
     }
@@ -145,14 +149,16 @@ impl<C: Context, R: Router<C>> App<C, R> {
                     match event {
                         Some(Ok(Event::Key(key))) => {
                             match self.handle_key(key) {
-                                KeyOutcome::Exit => break,
-                                KeyOutcome::Handled => dirty = true,
-                                KeyOutcome::Ignored => {}
+                                EventOutcome::Exit => break,
+                                EventOutcome::Handled => dirty = true,
+                                EventOutcome::Ignored => {}
                             }
                         }
                         Some(Ok(Event::Mouse(mouse))) => {
-                            if self.handle_mouse(mouse) {
-                                dirty = true;
+                            match self.handle_mouse(mouse) {
+                                EventOutcome::Exit => break,
+                                EventOutcome::Handled => dirty = true,
+                                EventOutcome::Ignored => {}
                             }
                         }
                         Some(Ok(Event::Paste(text))) => {
@@ -185,21 +191,24 @@ impl<C: Context, R: Router<C>> App<C, R> {
         Ok(())
     }
 
-    fn handle_key(&mut self, key: KeyEvent) -> KeyOutcome {
+    fn handle_key(&mut self, key: KeyEvent) -> EventOutcome {
         let Some(chord) = KeyChord::from_event(&key) else {
-            return KeyOutcome::Ignored;
+            return EventOutcome::Ignored;
         };
 
         self.mouse.reset();
+        self.handle_chord(chord)
+    }
 
+    fn handle_chord(&mut self, chord: KeyChord) -> EventOutcome {
         if let Some(index) = self
             .globals
             .iter()
             .position(|binding| binding.chord == chord)
         {
             return match (self.globals[index].action)(&mut self.context) {
-                AppFlow::Continue => KeyOutcome::Handled,
-                AppFlow::Exit => KeyOutcome::Exit,
+                AppFlow::Continue => EventOutcome::Handled,
+                AppFlow::Exit => EventOutcome::Exit,
             };
         }
 
@@ -207,30 +216,42 @@ impl<C: Context, R: Router<C>> App<C, R> {
             .navigator
             .handle_input(&self.context, InputEvent::Key(chord))
         {
-            KeyOutcome::Handled
+            EventOutcome::Handled
         } else {
-            KeyOutcome::Ignored
+            EventOutcome::Ignored
         }
     }
 
-    fn handle_mouse(&mut self, mouse: MouseEvent) -> bool {
+    fn handle_mouse(&mut self, mouse: MouseEvent) -> EventOutcome {
         if !self
             .body_area
             .contains(Position::new(mouse.column, mouse.row))
         {
             self.mouse.reset();
-            return false;
+            if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                && let Some(hit) = self.footer_hits.hit_copied(mouse.column, mouse.row)
+            {
+                return self.handle_chord(hit.id);
+            }
+            return EventOutcome::Ignored;
         }
 
         let Some(input) = self.mouse.normalize(&mouse) else {
-            return false;
+            return EventOutcome::Ignored;
         };
 
-        self.navigator
+        if self
+            .navigator
             .handle_input(&self.context, InputEvent::Mouse(input))
+        {
+            EventOutcome::Handled
+        } else {
+            EventOutcome::Ignored
+        }
     }
 
     fn render(&mut self, frame: &mut Frame) {
+        self.footer_hits.clear();
         let hints = self.hints();
         let area = frame.area();
 
@@ -247,8 +268,17 @@ impl<C: Context, R: Router<C>> App<C, R> {
         self.navigator.render(&self.context, frame, body);
 
         match &mut self.hint_renderer {
-            Some(renderer) => renderer(&self.context, &hints, footer, frame.buffer_mut()),
-            None => frame.render_widget(Paragraph::new(hint_line(&hints)), footer),
+            Some(renderer) => renderer(
+                &self.context,
+                &hints,
+                footer,
+                frame.buffer_mut(),
+                &mut self.footer_hits,
+            ),
+            None => {
+                register_default_hint_hits(&hints, footer, &mut self.footer_hits);
+                frame.render_widget(Paragraph::new(hint_line(&hints)), footer);
+            }
         }
     }
 
@@ -267,12 +297,36 @@ pub fn hint_line(hints: &[KeyHint]) -> Line<'static> {
             spans.push(Span::raw("  "));
         }
         spans.push(Span::styled(
-            hint.key.clone(),
+            hint.display(),
             Style::default().add_modifier(Modifier::BOLD),
         ));
         spans.push(Span::raw(format!(" {}", hint.description)));
     }
     Line::from(spans)
+}
+
+fn register_default_hint_hits(hints: &[KeyHint], area: Rect, hits: &mut HitMap<KeyChord>) {
+    if area.is_empty() {
+        return;
+    }
+
+    let mut x = area.x;
+    let right = area.right();
+    for (index, hint) in hints.iter().enumerate() {
+        if index > 0 {
+            x = x.saturating_add(2);
+        }
+        let key_display = hint.display();
+        let item_width = (key_display.chars().count() + 1 + hint.description.chars().count()) as u16;
+        let width = item_width.min(right.saturating_sub(x));
+        if width == 0 {
+            break;
+        }
+        if let Some(chord) = hint.chord {
+            hits.register(Rect::new(x, area.y, width, 1), chord);
+        }
+        x = x.saturating_add(width);
+    }
 }
 
 struct MouseCaptureGuard {

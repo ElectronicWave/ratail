@@ -7,6 +7,7 @@ use ratatui::crossterm::event::{
 use ratatui::layout::{Position, Rect};
 
 const DEFAULT_DOUBLE_CLICK_THRESHOLD: Duration = Duration::from_millis(350);
+const DEFAULT_DOUBLE_CLICK_COLUMN_TOLERANCE: u16 = 2;
 
 /// A normalized key press. Release events are ignored; press and repeat are kept
 /// so holding a key keeps repeating its action.
@@ -17,19 +18,19 @@ pub struct KeyChord {
 }
 
 impl KeyChord {
-    pub fn new(code: KeyCode, modifiers: KeyModifiers) -> Self {
+    pub const fn new(code: KeyCode, modifiers: KeyModifiers) -> Self {
         Self { code, modifiers }
     }
 
-    pub fn plain(code: KeyCode) -> Self {
+    pub const fn plain(code: KeyCode) -> Self {
         Self::new(code, KeyModifiers::NONE)
     }
 
-    pub fn char(character: char) -> Self {
+    pub const fn char(character: char) -> Self {
         Self::plain(KeyCode::Char(character))
     }
 
-    pub fn ctrl(character: char) -> Self {
+    pub const fn ctrl(character: char) -> Self {
         Self::new(KeyCode::Char(character), KeyModifiers::CONTROL)
     }
 
@@ -43,42 +44,122 @@ impl KeyChord {
             modifiers: event.modifiers,
         })
     }
+
+    /// Formats this chord into a default human-readable key label (e.g. `"ENTER"`,
+    /// `"ESC"`, `"R"`, `"Ctrl+Q"`).
+    pub fn display(self) -> Cow<'static, str> {
+        let base: Cow<'static, str> = match self.code {
+            KeyCode::Enter => Cow::Borrowed("ENTER"),
+            KeyCode::Esc => Cow::Borrowed("ESC"),
+            KeyCode::Tab => Cow::Borrowed("TAB"),
+            KeyCode::BackTab => Cow::Borrowed("Shift+TAB"),
+            KeyCode::Backspace => Cow::Borrowed("Backspace"),
+            KeyCode::Delete => Cow::Borrowed("DEL"),
+            KeyCode::Up => Cow::Borrowed("↑"),
+            KeyCode::Down => Cow::Borrowed("↓"),
+            KeyCode::Left => Cow::Borrowed("←"),
+            KeyCode::Right => Cow::Borrowed("→"),
+            KeyCode::Home => Cow::Borrowed("HOME"),
+            KeyCode::End => Cow::Borrowed("END"),
+            KeyCode::PageUp => Cow::Borrowed("PgUp"),
+            KeyCode::PageDown => Cow::Borrowed("PgDn"),
+            KeyCode::Char(' ') => Cow::Borrowed("SPACE"),
+            KeyCode::Char(character) => {
+                Cow::Owned(character.to_ascii_uppercase().to_string())
+            }
+            KeyCode::F(number) => Cow::Owned(format!("F{number}")),
+            other => Cow::Owned(format!("{other:?}")),
+        };
+
+        if self.modifiers.is_empty() {
+            return base;
+        }
+
+        let mut parts = Vec::new();
+        if self.modifiers.contains(KeyModifiers::CONTROL) {
+            parts.push("Ctrl");
+        }
+        if self.modifiers.contains(KeyModifiers::ALT) {
+            parts.push("Alt");
+        }
+        if self.modifiers.contains(KeyModifiers::SHIFT) && self.code != KeyCode::BackTab {
+            parts.push("Shift");
+        }
+        if parts.is_empty() {
+            base
+        } else {
+            Cow::Owned(format!("{}+{base}", parts.join("+")))
+        }
+    }
 }
 
 /// A key binding hint that can be rendered in a footer.
 ///
-/// `key` and `description` accept owned or borrowed text, so translations
-/// produced by crates such as `rust-i18n` can be used directly:
-/// `rust_i18n::t!(...)` returns `Cow<'static, str>` and fits both arguments.
+/// `description` and optional custom `display` labels accept owned or borrowed
+/// text, so translations produced by crates such as `rust-i18n` can be used
+/// directly: `rust_i18n::t!(...)` returns `Cow<'static, str>` and fits both
+/// arguments.
 ///
 /// ```
-/// use ratail::KeyHint;
+/// use ratail::{KeyChord, KeyHint};
 ///
-/// let hint = KeyHint::new("Ctrl+Q", String::from("quit"));
+/// let hint = KeyHint::new(KeyChord::ctrl('q'), String::from("quit"));
+/// assert_eq!(hint.display(), "Ctrl+Q");
 /// assert_eq!(hint.description, "quit");
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KeyHint {
-    pub key: Cow<'static, str>,
+    pub chord: Option<KeyChord>,
+    display: Option<Cow<'static, str>>,
     pub description: Cow<'static, str>,
 }
 
 impl KeyHint {
-    pub fn new(
-        key: impl Into<Cow<'static, str>>,
-        description: impl Into<Cow<'static, str>>,
-    ) -> Self {
+    /// Creates a clickable hint for `chord` using its default [`KeyChord::display`].
+    pub fn new(chord: KeyChord, description: impl Into<Cow<'static, str>>) -> Self {
         Self {
-            key: key.into(),
+            chord: Some(chord),
+            display: None,
             description: description.into(),
         }
     }
 
-    /// Creates a hint from static text without allocating.
-    pub const fn from_static(key: &'static str, description: &'static str) -> Self {
+    /// Creates a static hint for `chord` without allocating.
+    pub const fn from_static(chord: KeyChord, description: &'static str) -> Self {
         Self {
-            key: Cow::Borrowed(key),
+            chord: Some(chord),
+            display: None,
             description: Cow::Borrowed(description),
+        }
+    }
+
+    /// Creates a display-only hint (such as `"↑/↓"` or `"←/→"`) that is not
+    /// tied to a single clickable chord.
+    pub fn label(
+        display: impl Into<Cow<'static, str>>,
+        description: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self {
+            chord: None,
+            display: Some(display.into()),
+            description: description.into(),
+        }
+    }
+
+    /// Overrides the rendered key label for this hint.
+    pub fn with_display(mut self, display: impl Into<Cow<'static, str>>) -> Self {
+        self.display = Some(display.into());
+        self
+    }
+
+    /// Returns the custom display label if set, otherwise formats `chord`.
+    pub fn display(&self) -> Cow<'static, str> {
+        if let Some(display) = &self.display {
+            display.clone()
+        } else if let Some(chord) = self.chord {
+            chord.display()
+        } else {
+            Cow::Borrowed("")
         }
     }
 }
@@ -367,6 +448,7 @@ struct LastClick {
 #[derive(Clone, Debug)]
 pub(crate) struct MouseNormalizer {
     threshold: Duration,
+    column_tolerance: u16,
     last_click: Option<LastClick>,
 }
 
@@ -380,6 +462,7 @@ impl MouseNormalizer {
     pub(crate) fn new() -> Self {
         Self {
             threshold: DEFAULT_DOUBLE_CLICK_THRESHOLD,
+            column_tolerance: DEFAULT_DOUBLE_CLICK_COLUMN_TOLERANCE,
             last_click: None,
         }
     }
@@ -393,8 +476,8 @@ impl MouseNormalizer {
         let kind = match event.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 if let Some(previous) = self.last_click.take()
-                    && previous.column == event.column
                     && previous.row == event.row
+                    && previous.column.abs_diff(event.column) <= self.column_tolerance
                     && now.saturating_duration_since(previous.at) <= self.threshold
                 {
                     MouseKind::DoubleClick
@@ -417,9 +500,10 @@ impl MouseNormalizer {
             }
             MouseEventKind::Drag(button) => {
                 if button != MouseButton::Left
-                    || self
-                        .last_click
-                        .is_some_and(|prev| prev.column != event.column || prev.row != event.row)
+                    || self.last_click.is_some_and(|prev| {
+                        prev.row != event.row
+                            || prev.column.abs_diff(event.column) > self.column_tolerance
+                    })
                 {
                     self.last_click = None;
                 }

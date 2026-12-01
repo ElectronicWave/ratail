@@ -128,9 +128,9 @@ struct CatalogPage {
     keys: KeyMap<Action>,
 }
 
-const DETAILS_HINT: KeyHint = KeyHint::from_static("d", "details");
-const BACK_HINT: KeyHint = KeyHint::from_static("Backspace", "back");
-const RELOAD_HINT: KeyHint = KeyHint::from_static("r", "reload");
+const DETAILS_HINT: KeyHint = KeyHint::from_static(KeyChord::char('d'), "details");
+const BACK_HINT: KeyHint = KeyHint::from_static(KeyChord::plain(KeyCode::Backspace), "back");
+const RELOAD_HINT: KeyHint = KeyHint::from_static(KeyChord::char('r'), "reload");
 
 impl CatalogPage {
     fn new() -> Self {
@@ -236,7 +236,10 @@ fn catalog_body((request, items): &Catalog) -> Vec<Line<'static>> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::io::Result<()> {
     let mut app = App::new(Services::new(), AppRouter, Route::Dashboard);
-    app.bind_global(KeyChord::ctrl('q'), KeyHint::new("Ctrl+Q", "quit"), |_| {
+    app.bind_global(
+        KeyChord::ctrl('q'),
+        KeyHint::new(KeyChord::ctrl('q'), "quit"),
+        |_| {
         AppFlow::Exit
     });
 
