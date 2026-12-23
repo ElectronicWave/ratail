@@ -13,6 +13,14 @@ pub enum NavAction<R> {
     Reset(R),
 }
 
+/// Result of routing an event through a navigator.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PageOutcome {
+    Ignored,
+    Handled,
+    Exit,
+}
+
 /// Creates page state for a route.
 ///
 /// `R` defaults to [`Context::Route`]. A shell page can host a nested
@@ -158,21 +166,28 @@ impl<C: Context, R, Rt: Router<C, R>> Navigator<C, R, Rt> {
     /// Forwards an input event to the current page and applies any resulting
     /// [`NavAction`] to this navigator.
     ///
-    /// Returns `true` when the current page handled the event or the navigation
-    /// action changed the stack, and `false` when it returned
-    /// [`PageEvent::Ignored`] or a no-op navigation such as [`NavAction::Pop`]
-    /// at the root (allowing an outer shell page to handle keys like `Esc` when
-    /// the sub-navigator is at its root).
-    pub fn handle_input(&mut self, ctx: &C, input: InputEvent) -> bool {
+    /// Returns [`PageOutcome::Handled`] when the current page handled the event
+    /// or the navigation action changed the stack, [`PageOutcome::Ignored`]
+    /// when it returned [`PageEvent::Ignored`] or a no-op navigation such as
+    /// [`NavAction::Pop`] at the root, and [`PageOutcome::Exit`] when the page
+    /// requested application exit.
+    pub fn handle_input(&mut self, ctx: &C, input: InputEvent) -> PageOutcome {
         let event = match self.current_mut() {
             Some((route, page)) => page.on_input(ctx, route, input),
             None => PageEvent::Ignored,
         };
 
         match event {
-            PageEvent::Ignored => false,
-            PageEvent::Handled => true,
-            PageEvent::Navigate(action) => self.apply(action, ctx),
+            PageEvent::Ignored => PageOutcome::Ignored,
+            PageEvent::Handled => PageOutcome::Handled,
+            PageEvent::Navigate(action) => {
+                if self.apply(action, ctx) {
+                    PageOutcome::Handled
+                } else {
+                    PageOutcome::Ignored
+                }
+            }
+            PageEvent::Exit => PageOutcome::Exit,
         }
     }
 
@@ -184,17 +199,25 @@ impl<C: Context, R, Rt: Router<C, R>> Navigator<C, R, Rt> {
     /// A page pushed by the navigation action is initialized and resumed before
     /// this method returns, but it is not polled again until the next redraw.
     ///
-    /// Returns `true` when the navigation action changed the stack.
-    pub fn poll_current(&mut self, ctx: &C) -> bool {
-        let action = match self.current_mut() {
+    /// Returns the page outcome after applying any navigation action.
+    pub fn poll_current(&mut self, ctx: &C) -> PageOutcome {
+        let event = match self.current_mut() {
             Some((route, page)) => page.poll(ctx, route),
-            None => None,
-        };
-        let Some(action) = action else {
-            return false;
+            None => PageEvent::Ignored,
         };
 
-        self.apply(action, ctx)
+        match event {
+            PageEvent::Ignored => PageOutcome::Ignored,
+            PageEvent::Handled => PageOutcome::Handled,
+            PageEvent::Navigate(action) => {
+                if self.apply(action, ctx) {
+                    PageOutcome::Handled
+                } else {
+                    PageOutcome::Ignored
+                }
+            }
+            PageEvent::Exit => PageOutcome::Exit,
+        }
     }
 
     /// Renders the current page into `area`.

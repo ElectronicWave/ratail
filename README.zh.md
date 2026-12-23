@@ -142,12 +142,12 @@ async fn main() -> std::io::Result<()> {
 任务完成只触发 `Redraw`，不会直接回调页面。页面在 `poll` 中读取快照并完成状态转换：
 
 ```rust
-fn poll(&mut self, ctx: &Services, _route: &Route) -> Option<NavAction<Route>> {
+fn poll(&mut self, ctx: &Services, _route: &Route) -> PageEvent<Route> {
     if self.waiting && ctx.catalog.snapshot().value().is_some() {
         self.waiting = false;
-        return Some(NavAction::Push(Route::Details));
+        return PageEvent::Navigate(NavAction::Push(Route::Details));
     }
-    None
+    PageEvent::Ignored
 }
 ```
 
@@ -156,6 +156,7 @@ fn poll(&mut self, ctx: &Services, _route: &Route) -> Option<NavAction<Route>> {
 ## 导航与弹窗
 
 - 页面返回 `PageEvent::Navigate(NavAction::...)`，`Navigator` 立即应用并执行页面生命周期。
+- 页面返回 `PageEvent::Exit` 会结束 `App::run`，让终端清理正常执行。
 - 页面被 `Pop`、`Replace` 或 `Reset` 移除后，本地状态会消失；需要保留的状态放进服务。
 - Shell 页面可以持有嵌套 `Navigator`，把路由按区域拆开。
 - `ModalHost` 保存弹窗及其完成回调；`ModalPage` 自动转发按键、渲染、提示和 `poll`。

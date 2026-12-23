@@ -171,26 +171,25 @@ impl<C: Context, S: 'static, R: 'static> ModalHost<C, S, R> {
 
     /// Polls the top modal.
     ///
-    /// Returns a navigation action when an asynchronously completed modal runs
-    /// a callback that navigates.
-    pub fn poll(&mut self, state: &mut S, ctx: &C) -> Option<NavAction<R>> {
-        let flow = self.stack.last_mut()?.poll(ctx);
+    /// Returns the callback result when an asynchronously completed modal runs.
+    pub fn poll(&mut self, state: &mut S, ctx: &C) -> PageEvent<R> {
+        let Some(modal) = self.stack.last_mut() else {
+            return PageEvent::Ignored;
+        };
+        let flow = modal.poll(ctx);
 
         match flow {
-            EntryFlow::Ignored | EntryFlow::Handled => None,
+            EntryFlow::Ignored | EntryFlow::Handled => PageEvent::Ignored,
             EntryFlow::Cancelled => {
                 self.stack.pop();
-                None
+                PageEvent::Ignored
             }
             EntryFlow::Completed => {
                 let mut modal = self
                     .stack
                     .pop()
                     .expect("the modal stack cannot be empty while completing a modal");
-                match modal.complete(state, ctx, self) {
-                    PageEvent::Navigate(action) => Some(action),
-                    PageEvent::Ignored | PageEvent::Handled => None,
-                }
+                modal.complete(state, ctx, self)
             }
         }
     }
@@ -244,13 +243,8 @@ pub trait WithModal<C: Context, R = <C as Context>::Route>: Sized + 'static {
         PageEvent::Ignored
     }
 
-    fn poll(
-        &mut self,
-        _ctx: &C,
-        _route: &R,
-        _modals: &mut ModalHost<C, Self, R>,
-    ) -> Option<NavAction<R>> {
-        None
+    fn poll(&mut self, _ctx: &C, _route: &R, _modals: &mut ModalHost<C, Self, R>) -> PageEvent<R> {
+        PageEvent::Ignored
     }
 
     fn keybindings(&self, _route: &R) -> Vec<KeyHint> {
@@ -321,11 +315,11 @@ impl<C: Context, P: WithModal<C, R>, R: 'static> Page<C, R> for ModalPage<C, P, 
         self.page.on_input(ctx, route, &mut self.modals, input)
     }
 
-    fn poll(&mut self, ctx: &C, route: &R) -> Option<NavAction<R>> {
-        if let Some(action) = self.modals.poll(&mut self.page, ctx) {
-            return Some(action);
+    fn poll(&mut self, ctx: &C, route: &R) -> PageEvent<R> {
+        match self.modals.poll(&mut self.page, ctx) {
+            PageEvent::Ignored => self.page.poll(ctx, route, &mut self.modals),
+            event => event,
         }
-        self.page.poll(ctx, route, &mut self.modals)
     }
 
     fn keybindings(&self, route: &R) -> Vec<KeyHint> {

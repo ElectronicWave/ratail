@@ -149,6 +149,7 @@ fn keybindings(&self, route: &Route) -> Vec<KeyHint> {
 - `PageEvent::Ignored` leaves the key unhandled by the page.
 - `PageEvent::Handled` stops further page-level routing; global chords were already resolved.
 - `PageEvent::Navigate` applies navigation.
+- `PageEvent::Exit` stops the application loop and runs terminal cleanup.
 - `KeyMap::bind` panics on a duplicate chord. Release events are ignored; press and repeat both resolve.
 - Render hints with `keybindings(route)`. `App` merges page hints and global hints into one footer line. With no hints, the page gets the full frame area.
 - Replace the footer with `App::set_hint_renderer` when the app needs custom layout or styling; `hint_line` exposes the default spans.
@@ -157,12 +158,12 @@ fn keybindings(&self, route: &Route) -> Vec<KeyHint> {
 async completion effects, not for a frame tick:
 
 ```rust
-fn poll(&mut self, ctx: &Services, _route: &Route) -> Option<NavAction<Route>> {
+fn poll(&mut self, ctx: &Services, _route: &Route) -> PageEvent<Route> {
     if self.waiting && ctx.catalog().snapshot().value().is_some() {
         self.waiting = false;
-        return Some(NavAction::Push(Route::Details));
+        return PageEvent::Navigate(NavAction::Push(Route::Details));
     }
-    None
+    PageEvent::Ignored
 }
 ```
 

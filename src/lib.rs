@@ -34,7 +34,7 @@ pub use input::{
     FocusRing, Hit, HitMap, InputEvent, KeyChord, KeyHint, KeyMap, MouseInput, MouseKind,
 };
 pub use modal::{IntoPageEvent, Modal, ModalHost, ModalOutcome, ModalPage, WithModal};
-pub use navigator::{NavAction, Navigator, Router};
+pub use navigator::{NavAction, Navigator, PageOutcome, Router};
 pub use page::{Page, PageEvent};
 pub use redraw::Redraw;
 pub use task::{Snapshot, SnapshotStatus, SnapshotView, Task};
