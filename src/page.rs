@@ -11,6 +11,7 @@ pub enum PageEvent<R> {
     Ignored,
     Handled,
     Navigate(NavAction<R>),
+    Exit,
 }
 
 /// A route's page state and behavior.
@@ -44,8 +45,8 @@ pub trait Page<C: Context, R = <C as Context>::Route> {
     /// but it is not polled again until the next redraw. Do not request a
     /// redraw unconditionally; start work that will request one when it
     /// completes.
-    fn poll(&mut self, _ctx: &C, _route: &R) -> Option<NavAction<R>> {
-        None
+    fn poll(&mut self, _ctx: &C, _route: &R) -> PageEvent<R> {
+        PageEvent::Ignored
     }
 
     /// Hints for the current page. This is called on every frame, so pages can

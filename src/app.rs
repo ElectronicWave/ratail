@@ -17,7 +17,7 @@ use ratatui::widgets::Paragraph;
 
 use crate::context::Context;
 use crate::input::{HitMap, InputEvent, KeyChord, KeyHint, MouseNormalizer};
-use crate::navigator::{Navigator, Router};
+use crate::navigator::{Navigator, PageOutcome, Router};
 
 /// Controls the application loop after a global key action runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -163,11 +163,13 @@ impl<C: Context, R: Router<C>> App<C, R> {
                         }
                         Some(Ok(Event::Paste(text))) => {
                             self.mouse.reset();
-                            if self
+                            match self
                                 .navigator
                                 .handle_input(&self.context, InputEvent::Paste(text))
                             {
-                                dirty = true;
+                                PageOutcome::Exit => break,
+                                PageOutcome::Handled => dirty = true,
+                                PageOutcome::Ignored => {}
                             }
                         }
                         Some(Ok(Event::Resize(_, _))) => {
@@ -180,8 +182,12 @@ impl<C: Context, R: Router<C>> App<C, R> {
                     }
                 }
                 _ = redraw.requested() => {
-                    if self.navigator.poll_current(&self.context) {
-                        self.mouse.reset();
+                    match self.navigator.poll_current(&self.context) {
+                        PageOutcome::Exit => break,
+                        PageOutcome::Handled => {
+                            self.mouse.reset();
+                        }
+                        PageOutcome::Ignored => {}
                     }
                     dirty = true;
                 }
@@ -212,13 +218,13 @@ impl<C: Context, R: Router<C>> App<C, R> {
             };
         }
 
-        if self
+        match self
             .navigator
             .handle_input(&self.context, InputEvent::Key(chord))
         {
-            EventOutcome::Handled
-        } else {
-            EventOutcome::Ignored
+            PageOutcome::Ignored => EventOutcome::Ignored,
+            PageOutcome::Handled => EventOutcome::Handled,
+            PageOutcome::Exit => EventOutcome::Exit,
         }
     }
 
@@ -240,13 +246,13 @@ impl<C: Context, R: Router<C>> App<C, R> {
             return EventOutcome::Ignored;
         };
 
-        if self
+        match self
             .navigator
             .handle_input(&self.context, InputEvent::Mouse(input))
         {
-            EventOutcome::Handled
-        } else {
-            EventOutcome::Ignored
+            PageOutcome::Ignored => EventOutcome::Ignored,
+            PageOutcome::Handled => EventOutcome::Handled,
+            PageOutcome::Exit => EventOutcome::Exit,
         }
     }
 

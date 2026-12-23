@@ -156,12 +156,12 @@ Completion only triggers `Redraw`; it does not call the page directly. The page
 reads snapshots and performs state transitions in `poll`:
 
 ```rust
-fn poll(&mut self, ctx: &Services, _route: &Route) -> Option<NavAction<Route>> {
+fn poll(&mut self, ctx: &Services, _route: &Route) -> PageEvent<Route> {
     if self.waiting && ctx.catalog.snapshot().value().is_some() {
         self.waiting = false;
-        return Some(NavAction::Push(Route::Details));
+        return PageEvent::Navigate(NavAction::Push(Route::Details));
     }
-    None
+    PageEvent::Ignored
 }
 ```
 
@@ -172,6 +172,7 @@ up in `resume`.
 ## Navigation and modals
 
 - A page returns `PageEvent::Navigate(NavAction::...)`; `Navigator` applies it and runs page lifecycle hooks.
+- A page returns `PageEvent::Exit` to stop `App::run` and let terminal cleanup run normally.
 - Removing a page with `Pop`, `Replace`, or `Reset` drops its local state; put retained state in a service.
 - A shell page can own a nested `Navigator` to keep section routes independent.
 - `ModalHost` stores modals plus completion callbacks; `ModalPage` forwards keys, rendering, hints, and `poll`.
